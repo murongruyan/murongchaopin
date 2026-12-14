@@ -20,7 +20,8 @@ static inline int __system_property_get(const char *name, char *value) {
         const char *model = getenv("TEST_DEVICE_MODEL");
         if (model) result = model;
     } else if (strcmp(name, "ro.boot.prjname") == 0) {
-        result = "0x1234";
+        const char *project_id = getenv("TEST_PROJECT_ID");
+        result = project_id ? project_id : "0x1234";
     }
     snprintf(value, PROP_VALUE_MAX, "%s", result);
     return (int)strlen(value);
@@ -60,6 +61,40 @@ for rate in 60 144 165; do
         echo "FAIL: PLQ110 lost stock ${rate}Hz timing" >&2; exit 1;
     }
 done
+
+# ColorOS 17.0.2 OTA writes both the ODM and device project IDs in one DT
+# cell list: <0x60c8 0x6030>. ro.boot.prjname still reads 0x6030. The old
+# detector compared against only the first cell and silently skipped every
+# RMX5200 panel, so installation flashed a DTBO without overclock timings.
+MULTI="$WORK/RMX5200-multi-project"
+mkdir -p "$MULTI/dtbo_dts" "$MULTI/config"
+cp "$ROOT/config/display_mode_manifest.txt" "$MULTI/config/"
+sed 's/oplus,project-id = <0x1234>;/oplus,project-id = <0x60c8 0x6030>;/' \
+    "$ROOT/tests/fixtures/rmx5200_adfr_input.dts" > "$MULTI/dtbo_dts/input.dts"
+grep -q 'oplus,project-id = <0x60c8 0x6030>;' "$MULTI/dtbo_dts/input.dts"
+(cd "$MULTI" && TEST_DEVICE_MODEL=RMX5200 TEST_PROJECT_ID=0x6030 \
+    "$WORK/process_dts" --rmx5200-drop-stock-fhd > transform.log)
+grep -q 'Verified Project ID matches: 0x60c8' "$MULTI/transform.log"
+if grep -q 'Project ID mismatch' "$MULTI/transform.log"; then
+    echo 'FAIL: matching second project-id cell was skipped' >&2; exit 1
+fi
+grep -q 'timing@wqhd_sdc_165 {' "$MULTI/dtbo_dts/input.dts" || {
+    echo 'FAIL: multi-project-id RMX5200 DTS lost the overclock timings' >&2; exit 1
+}
+
+# A DTBO whose ID list does not contain the running project remains untouched.
+FOREIGN="$WORK/RMX5200-foreign-project"
+mkdir -p "$FOREIGN/dtbo_dts"
+sed 's/oplus,project-id = <0x1234>;/oplus,project-id = <0x60c8 0x1111>;/' \
+    "$ROOT/tests/fixtures/rmx5200_adfr_input.dts" > "$FOREIGN/dtbo_dts/input.dts"
+cp "$FOREIGN/dtbo_dts/input.dts" "$FOREIGN/original.dts"
+(cd "$FOREIGN" && TEST_DEVICE_MODEL=RMX5200 TEST_PROJECT_ID=0x6030 \
+    "$WORK/process_dts" --rmx5200-drop-stock-fhd > transform.log)
+grep -q 'Project ID mismatch' "$FOREIGN/transform.log"
+cmp "$FOREIGN/original.dts" "$FOREIGN/dtbo_dts/input.dts"
+if grep -q 'timing@wqhd_sdc_165 {' "$FOREIGN/dtbo_dts/input.dts"; then
+    echo 'FAIL: unrelated project-id list was modified' >&2; exit 1
+fi
 
 # Unknown hardware must still be rejected before changing its DTS.
 mkdir -p "$WORK/unknown/dtbo_dts"

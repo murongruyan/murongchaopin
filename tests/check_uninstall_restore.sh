@@ -9,13 +9,14 @@ WEB="$ROOT/scripts/web_handler.sh"
 sh -n "$UNINSTALL"
 sh -n "$WEB"
 
-CANCEL_LINE=$(grep -n 'if \[ "$choose_key" = "1" \]' "$UNINSTALL" |
-    head -n 1 | cut -d: -f1)
-APK_REMOVE_LINE=$(grep -n 'pm uninstall --user 0 com.murongchaopin.displayhook' \
-    "$UNINSTALL" | head -n 1 | cut -d: -f1)
-[ -n "$CANCEL_LINE" ] && [ -n "$APK_REMOVE_LINE" ] &&
-    [ "$CANCEL_LINE" -lt "$APK_REMOVE_LINE" ] || {
-    echo 'FAIL: cancelling uninstall can remove the Hook APK' >&2
+# A module manager has already confirmed the action.  Waiting for a physical
+# volume key here blocks cleanup/boot forever when KernelSU invokes it.
+if grep -q 'Volume_key_monitoring\|getevent -qlc' "$UNINSTALL"; then
+    echo 'FAIL: uninstall blocks on an interactive volume key' >&2
+    exit 1
+fi
+grep -q 'pm uninstall --user 0 com.murongchaopin.displayhook' "$UNINSTALL" || {
+    echo 'FAIL: uninstall does not remove the installed Hook APK' >&2
     exit 1
 }
 

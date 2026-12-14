@@ -219,8 +219,18 @@ load_dynamic_entry()
 stream_matches()
 {
     [ -s "$DYNAMIC_HEX_FILE" ] || return 1
-    grep -abo -F "$1" "$DYNAMIC_HEX_FILE" 2>/dev/null |
-        sed 's/:.*$//'
+    # KernelSU runs module scripts under BusyBox ash, whose standalone applet
+    # can shadow PATH commands.  BusyBox grep rejects -a/-b/-o, and that made
+    # every boot-time relocation fail even though the hex file was complete.
+    # Use the ROM's toybox grep explicitly when present; on host tests fall
+    # back to PATH.  Both support the byte-offset search used here.
+    if [ -x /system/bin/grep ]; then
+        /system/bin/grep -abo -F "$1" "$DYNAMIC_HEX_FILE" 2>/dev/null |
+            sed 's/:.*$//'
+    else
+        grep -abo -F "$1" "$DYNAMIC_HEX_FILE" 2>/dev/null |
+            sed 's/:.*$//'
+    fi
 }
 
 word_to_le_hex()
@@ -243,6 +253,14 @@ save_dynamic_entry()
     chmod 0600 "$DYNAMIC_SITE_FILE" 2>/dev/null || true
 }
 
+# Optional, opt-in diagnostics for boot-only relocation failures.  Normal
+# operation does not create this log.
+sf_debug()
+{
+    [ -n "${MURONG_SF_DEBUG_LOG:-}" ] &&
+        printf '%s\n' "$*" >> "$MURONG_SF_DEBUG_LOG" 2>/dev/null || true
+}
+
 # Locate the two C17 instructions by their surrounding code, not by a build
 # hash.  The anchors are deliberately narrow and each located word is verified
 # against the exact bytes before patch_site_table writes the output.
@@ -253,50 +271,69 @@ detect_dynamic_sites()
 
     DYNAMIC_HEX_FILE="$STATE_DIR/.surfaceflinger.hex.$$"
     rm -f "$DYNAMIC_HEX_FILE" 2>/dev/null || true
+    # Prefer xxd, but a present-but-denied/empty xxd at boot must not disable
+    # relocation.  Fall back whenever the produced hex file is empty, not only
+    # when the command is absent.  od -v is required: default od collapses
+    # repeated bytes into "*" and would hide the anchors.
     if command -v xxd >/dev/null 2>&1; then
         xxd -p -c 0 "$file" 2>/dev/null | tr -d '\n' > "$DYNAMIC_HEX_FILE"
-    else
-        # xxd is not guaranteed: toybox only ships it on some ROMs, and a missing
-        # xxd used to make detection fail closed for every unknown build.  od is
-        # always there, and "-v" matters: without it od collapses runs of equal
-        # bytes into "*" and the anchors below would not be found.
+    fi
+    if [ ! -s "$DYNAMIC_HEX_FILE" ]; then
         od -An -v -tx1 "$file" 2>/dev/null | tr -d ' \n' > "$DYNAMIC_HEX_FILE"
     fi
     [ -s "$DYNAMIC_HEX_FILE" ] || {
+        sf_debug "hex file empty for $file"
         rm -f "$DYNAMIC_HEX_FILE" 2>/dev/null || true
         return 1
     }
+    sf_debug "hex size=$(wc -c < "$DYNAMIC_HEX_FILE" | tr -d '[:space:]') file=$file PATH=$PATH"
 
     animation_anchor=d70e45f8080140f9e9cd8d52
     anchor_char=$(stream_matches "$animation_anchor" | head -n 1)
-    [ -n "$anchor_char" ] || {
+    sf_debug "animation anchor char=${anchor_char:-<empty>}"
+    if [ -z "$anchor_char" ]; then
+        dbg_grep=$(grep -abo -F "$animation_anchor" "$DYNAMIC_HEX_FILE" 2>&1)
+        dbg_grep_rc=$?
+        sf_debug "anchor grep rc=$dbg_grep_rc result=${dbg_grep:-<empty>} sha=$(sha256sum "$DYNAMIC_HEX_FILE" 2>/dev/null | awk '{print $1}') lsZ=$(ls -Z "$DYNAMIC_HEX_FILE" 2>/dev/null)"
+        sf_debug "hex head=$(head -c 96 "$DYNAMIC_HEX_FILE" 2>/dev/null)"
         rm -f "$DYNAMIC_HEX_FILE" 2>/dev/null || true
         return 1
-    }
+    fi
     anchor=$((anchor_char / 2))
     animation_site=
-    bl_count=0
+    first_bl=
     i=0
-    while [ "$i" -le 128 ]; do
+    while [ "$i" -le 64 ]; do
         off=$((anchor + i))
         word_hex=$(hex_at "$file" "$off")
         case "$word_hex" in
             ??????94)
-                bl_count=$((bl_count + 1))
-                if [ "$bl_count" -eq 2 ]; then
-                    animation_site=$off
-                    break
-                fi
+                first_bl=$off
+                break
                 ;;
         esac
         i=$((i + 4))
     done
-    [ -n "$animation_site" ] || {
+    [ -n "$first_bl" ] || {
         rm -f "$DYNAMIC_HEX_FILE" 2>/dev/null || true
         return 1
     }
+    # The first call after the anchor is strlen; 0x14 bytes later is the
+    # std::string::insert that appends "on" to the animation vote name.
+    # Accept both the original BL and our NOP so a mounted patched binary can
+    # be re-verified without trusting an old contract cache.
+    animation_site=$((first_bl + 20))
+    animation_word=$(hex_at "$file" "$animation_site")
+    case "$animation_word" in
+        ??????94|1f2003d5) ;;
+        *)
+            rm -f "$DYNAMIC_HEX_FILE" 2>/dev/null || true
+            return 1
+            ;;
+    esac
     SITE_ANIMATION_OFFSET=$animation_site
-    SITE_ANIMATION_ORIGINAL_HEX=$(hex_at "$file" "$animation_site")
+    SITE_ANIMATION_ORIGINAL_HEX=$animation_word
+    sf_debug "animation site=$animation_site word=$animation_word first_bl=$first_bl"
 
     ap_prefix=682240f908d156f9088945391f050071
     ap_count=0
@@ -307,15 +344,28 @@ detect_dynamic_sites()
         case "$branch_hex" in ????????) ;; *) continue ;; esac
         word=$(read_u32 "$file" "$branch_off")
         case "$word" in ''|*[!0-9]*) continue ;; esac
-        [ $((word & 0xff000000)) -eq $((0x54000000)) ] || continue
-        imm=$(((word >> 5) & 0x7ffff))
+        # Accept the original conditional B.NE or our already-patched B.
+        # Another feature-flag guard exists in setDesiredDisplayModeSpecs and
+        # has the same first four instructions, but its skip distance is only
+        # 6 instructions.  The AP-scale rewrite skips 8..64 instructions.
+        opcode=$((word & 0xfc000000))
+        if [ "$opcode" -eq $((0x54000000)) ]; then
+            imm=$(((word >> 5) & 0x7ffff))
+            patched_hex=$(word_to_le_hex $((0x14000000 | imm)))
+        elif [ "$opcode" -eq $((0x14000000)) ]; then
+            imm=$((word & 0x03ffffff))
+            patched_hex=$branch_hex
+        else
+            continue
+        fi
         [ "$imm" -ge 8 ] 2>/dev/null || continue
         [ "$imm" -le 64 ] 2>/dev/null || continue
         ap_count=$((ap_count + 1))
         SITE_AP_SCALE_OFFSET=$branch_off
         SITE_AP_SCALE_ORIGINAL_HEX=$branch_hex
-        SITE_AP_SCALE_PATCHED_HEX=$(word_to_le_hex $((0x14000000 | imm)))
+        SITE_AP_SCALE_PATCHED_HEX=$patched_hex
     done
+    sf_debug "ap_count=$ap_count ap_site=${SITE_AP_SCALE_OFFSET:-<empty>} ap_word=${SITE_AP_SCALE_ORIGINAL_HEX:-<empty>}"
     [ "$ap_count" -eq 1 ] || {
         rm -f "$DYNAMIC_HEX_FILE" 2>/dev/null || true
         return 1
@@ -327,98 +377,47 @@ detect_dynamic_sites()
     return 0
 }
 
-# The build hash is only a cache key for known OTAs.  Unknown builds are
-# located by instruction signatures in SurfaceFlinger itself, then the exact
-# original bytes are verified before anything is written.  A failed dynamic
-# lookup still falls back to the fail-closed legacy path.
+# A SurfaceFlinger binary is identified by the instructions around the two
+# votes it writes, never by its whole-file hash.  OTA updates replace the
+# binary; the old hash-keyed cache was repeatedly mistaken for the current
+# build.  Signature relocation now runs first for every source and for the
+# mounted copy we generated ourselves.  Only if it cannot describe the bytes
+# do we consider the older ColorOS 16 152-byte contract or a previously
+# verified historical build table.  A stale cache can therefore never reject
+# a new OTA before the instruction detector has had its say.
 select_build_sites()
 {
     file=$1
     BUILD_CONTRACT=legacy
-    build_sha=$(hash_file "$file")
-    if [ -n "$build_sha" ] && load_site_entry "$build_sha"; then
+    SITE_ANIMATION_OFFSET=
+    SITE_ANIMATION_ORIGINAL_HEX=
+    SITE_AP_SCALE_OFFSET=
+    SITE_AP_SCALE_ORIGINAL_HEX=
+    SITE_AP_SCALE_PATCHED_HEX=
+    SITE_TYPE_GUARD_OFFSET=
+    SITE_TYPE_GUARD_ORIGINAL_HEX=
+    if detect_dynamic_sites "$file"; then
         BUILD_CONTRACT=table
-        record_contract "$build_sha"
         return 0
     fi
-    if [ -n "$build_sha" ] && load_dynamic_entry "$build_sha"; then
-        BUILD_CONTRACT=table
-        return 0
-    fi
-    # A ColorOS 16 source still matches the legacy contract, so check that
-    # before trusting the recorded contract: otherwise a different or
-    # downgraded build would be mistaken for one of ours.
+    SITE_ANIMATION_OFFSET=
+    SITE_ANIMATION_ORIGINAL_HEX=
+    SITE_AP_SCALE_OFFSET=
+    SITE_AP_SCALE_ORIGINAL_HEX=
+    SITE_AP_SCALE_PATCHED_HEX=
+    SITE_TYPE_GUARD_OFFSET=
+    SITE_TYPE_GUARD_ORIGINAL_HEX=
     if verify_original "$file" 2>/dev/null; then
         BUILD_CONTRACT=legacy
         return 0
     fi
-    # The patched copy's own hash is not in the table, so verification of an
-    # already generated patch has to fall back to the contract recorded when it
-    # was built -- including the site offsets, which the record keeps alongside
-    # the source hash it belongs to.  Key it on our own two paths so a
-    # synthetic or foreign file never inherits it.
-    case "$file" in
-        "$SOURCE_FILE"|"$PATCHED_FILE") ;;
-        *)
-            if detect_dynamic_sites "$file"; then
-                BUILD_CONTRACT=table
-                record_contract "$build_sha"
-                return 0
-            fi
-            BUILD_CONTRACT=legacy
+    build_sha=$(hash_file "$file")
+    if [ -n "$build_sha" ] && load_site_entry "$build_sha"; then
+        if verify_table_original "$file" 2>/dev/null ||
+                verify_table_patched "$file" 2>/dev/null; then
+            BUILD_CONTRACT=table
             return 0
-            ;;
-    esac
-    if [ -r "$STATE_DIR/contract" ] && [ -r "$STATE_DIR/contract-source" ]; then
-        recorded=$(sed -n '1p' "$STATE_DIR/contract" 2>/dev/null | tr -d '[:space:]')
-        recorded_sha=$(sed -n '1p' "$STATE_DIR/contract-source" 2>/dev/null | tr -d '[:space:]')
-        case "$recorded" in
-            table)
-                if load_site_entry "$recorded_sha" || load_dynamic_entry "$recorded_sha"; then
-                    # The recorded table only describes the build it was
-                    # generated from.  An OTA that replaces SurfaceFlinger
-                    # leaves contract=table pointing at the previous build's
-                    # offsets; returning those stale sites made the first boot
-                    # after the update fail as rejected:source_contract_12 and
-                    # kept the unpatched, resolution-group-flipping
-                    # SurfaceFlinger mounted until a second reboot.  Verify the
-                    # sites against the current bytes first and fall through to
-                    # the signature lookup when they belong to the old build.
-                    if verify_table_original "$file" 2>/dev/null ||
-                            verify_table_patched "$file" 2>/dev/null; then
-                        BUILD_CONTRACT=table
-                        return 0
-                    fi
-                    SITE_ANIMATION_OFFSET=
-                    SITE_ANIMATION_ORIGINAL_HEX=
-                    SITE_AP_SCALE_OFFSET=
-                    SITE_AP_SCALE_ORIGINAL_HEX=
-                    SITE_AP_SCALE_PATCHED_HEX=
-                    SITE_TYPE_GUARD_OFFSET=
-                    SITE_TYPE_GUARD_ORIGINAL_HEX=
-                fi
-                ;;
-            legacy)
-                # A recorded legacy verdict only describes the bytes that were
-                # current when it was written, and record_contract() rewrites
-                # contract-source on every attempt.  An OTA that replaces
-                # SurfaceFlinger therefore leaves "legacy" bound to the NEW
-                # hash: trusting it makes the 152-byte block check fail forever
-                # and the filter never gets to relocate itself by signature.
-                # Re-verify the block and fall through to the signature lookup
-                # when it no longer describes this build.
-                if verify_original "$file" 2>/dev/null; then
-                    BUILD_CONTRACT=legacy
-                    return 0
-                fi
-                ;;
-        esac
-    fi
-    if detect_dynamic_sites "$file"; then
-        save_dynamic_entry "$build_sha"
-        BUILD_CONTRACT=table
-        record_contract "$build_sha"
-        return 0
+        fi
     fi
     BUILD_CONTRACT=legacy
     return 0

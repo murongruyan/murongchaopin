@@ -91,7 +91,7 @@ if ! awk '
     echo "FAIL: dry-run config was injected into __local_fixups__" >&2
     exit 1
 fi
-[ "$(grep -c 'oplus,adfr-min-fps-mapping-table' "$OUTPUT")" -eq 17 ] || {
+[ "$(grep -c 'oplus,adfr-min-fps-mapping-table' "$OUTPUT")" -eq 15 ] || {
     echo "FAIL: not every original/generated timing has an ADFR mapping" >&2
     exit 1
 }
@@ -112,20 +112,20 @@ grep -q 'oplus,adfr-min-fps-mapping-table = <123 60 30 20 10 1>;' "$OUTPUT" || {
     echo "FAIL: generated 123Hz node inherited the 120Hz ADFR mapping" >&2
     exit 1
 }
-[ "$(grep -c 'qcom,mdss-dsi-h-sync-skew' "$OUTPUT")" -eq 17 ] || {
+[ "$(grep -c 'qcom,mdss-dsi-h-sync-skew' "$OUTPUT")" -eq 15 ] || {
     echo "FAIL: h-sync-skew was omitted or duplicated" >&2
     exit 1
 }
 cell_indexes=$(grep 'cell-index' "$OUTPUT" | \
     sed -n 's/.*<0x\([0-9a-fA-F][0-9a-fA-F]*\)>.*/\1/p' | \
     tr 'A-F\n' 'a-f,' | sed 's/,$//')
-[ "$cell_indexes" = '0,1,2,3,4,5,6,7,8,9,a,b,c,d,e,f,10' ] || {
+[ "$cell_indexes" = '0,1,2,3,4,5,6,7,8,9,a,b,c,d,e' ] || {
     echo "FAIL: RMX5200 cell-index values are not contiguous: $cell_indexes" >&2
     exit 1
 }
 timing_order=$(grep '^[[:space:]]*timing@.*{' "$OUTPUT" | \
     sed -n 's/^[[:space:]]*\(timing@[^[:space:]]*\).*/\1/p' | tr '\n' ',')
-[ "$timing_order" = 'timing@wqhd_sdc_60,timing@wqhd_sdc_90,timing@wqhd_sdc_120,timing@wqhd_sdc_144,timing@fhd_sdc_120,timing@fhd_sdc_90,timing@fhd_sdc_60,timing@fhd_sdc_144,timing@wqhd_sdc_123,timing@wqhd_sdc_150,timing@wqhd_sdc_155,timing@wqhd_sdc_160,timing@wqhd_sdc_165,timing@wqhd_sdc_170,timing@wqhd_sdc_175,timing@wqhd_sdc_180,timing@wqhd_sdc_187,' ] || {
+[ "$timing_order" = 'timing@wqhd_sdc_60,timing@wqhd_sdc_90,timing@wqhd_sdc_120,timing@wqhd_sdc_144,timing@fhd_sdc_120,timing@fhd_sdc_90,timing@fhd_sdc_60,timing@fhd_sdc_144,timing@wqhd_sdc_123,timing@wqhd_sdc_150,timing@wqhd_sdc_155,timing@wqhd_sdc_160,timing@wqhd_sdc_165,timing@wqhd_sdc_170,timing@wqhd_sdc_187,' ] || {
     echo "FAIL: RMX5200 extensions were not appended after all stock modes: $timing_order" >&2
     exit 1
 }
@@ -142,7 +142,7 @@ semantic_after=$(semantic_fingerprint "$OUTPUT")
     echo 'FAIL: reprocessing an existing RMX5200 extension table changes its semantics' >&2
     exit 1
 }
-[ "$(grep -c 'oplus,adfr-min-fps-mapping-table' "$OUTPUT")" -eq 17 ] || {
+[ "$(grep -c 'oplus,adfr-min-fps-mapping-table' "$OUTPUT")" -eq 15 ] || {
     echo 'FAIL: reprocessing duplicated or dropped RMX5200 extension mappings' >&2
     exit 1
 }

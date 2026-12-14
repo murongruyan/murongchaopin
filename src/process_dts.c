@@ -921,6 +921,47 @@ unsigned long long get_prop_u64(const char *content, const char *prop_name) {
     return val;
 }
 
+/* Check a DT property cell list instead of only its first cell.  ColorOS 17
+ * OTA DTBOs may describe one device with several project IDs, for example
+ * oplus,project-id = <0x60c8 0x6030>; while ro.boot.prjname still reports
+ * 0x6030.  Matching only the first cell silently skipped every RMX5200 panel
+ * and flashed an image without the requested overclock timings. */
+int prop_u64_list_contains(const char *content, const char *prop_name,
+                           unsigned long long wanted) {
+    const char *p = find_prop(content, prop_name);
+    if (!p) return 0;
+
+    const char *end_stmt = strpbrk(p, ";}");
+    const char *start = strchr(p, '<');
+    if (!start || (end_stmt && start > end_stmt)) return 0;
+
+    const char *end = strchr(start, '>');
+    if (!end || (end_stmt && end > end_stmt)) return 0;
+
+    const char *cursor = start + 1;
+    while (cursor < end) {
+        while (cursor < end &&
+               (isspace((unsigned char)*cursor) || *cursor == ',')) {
+            cursor++;
+        }
+        if (cursor >= end) break;
+
+        char *next = NULL;
+        unsigned long long value = strtoull(cursor, &next, 0);
+        if (next == cursor) {
+            /* Ignore a malformed token, but still inspect later cells. */
+            while (cursor < end && !isspace((unsigned char)*cursor) &&
+                   *cursor != ',') {
+                cursor++;
+            }
+            continue;
+        }
+        if (value == wanted) return 1;
+        cursor = next;
+    }
+    return 0;
+}
+
 // Update existing property value (u64/u32)
 int update_prop_u64(char *content, const char *prop_name, unsigned long long new_val) {
     char *p = find_prop(content, prop_name);
@@ -1826,7 +1867,8 @@ void process_file(const char *filename) {
         return;
     }
     
-    if (file_prj_id != g_target_project_id) {
+    if (!prop_u64_list_contains(buffer, "oplus,project-id",
+                                g_target_project_id)) {
         // Special relaxation for PJD110 (OnePlus 12)
         // Allow 0x595d even if device says 0x5929 (Common variant/region diff)
         int allowed = 0;

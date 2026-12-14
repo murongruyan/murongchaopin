@@ -267,7 +267,7 @@ dd if=/dev/zero of="$STALE_SOURCE" bs=1 count=0 seek="$SITES_SIZE" >/dev/null 2>
 # animation anchor d70e45f8080140f9e9cd8d52, then the second bl-shaped word
 write_bytes "$STALE_SOURCE" 1000 '\0327\0016\0105\0370\0010\0001\0100\0371\0351\0315\0215\0122'
 write_bytes "$STALE_SOURCE" 1012 '\0021\0042\0063\0224'
-write_bytes "$STALE_SOURCE" 1016 '\0006\0360\0014\0224'
+write_bytes "$STALE_SOURCE" 1032 '\045\0135\015\0224'
 # AP-scale anchor 682240f908d156f9088945391f050071, branch word at +16
 write_bytes "$STALE_SOURCE" 2000 '\0150\0042\0100\0371\0010\0321\0126\0371\0010\0211\0105\0071\0037\0005\0000\0161'
 write_bytes "$STALE_SOURCE" 2016 '\0101\0002\0000\0124'
@@ -275,7 +275,7 @@ printf 'legacy\n' > "$STALE_STATE/contract"
 sha256sum "$STALE_SOURCE" | awk '{ print $1 }' > "$STALE_STATE/contract-source"
 STALE_OUTPUT="$TMPDIR_TEST/stale-dynamic.bin"
 sh "$HELPER" test-patch "$MODEL" "$POLICY" "$STALE_SOURCE" "$STALE_OUTPUT"
-[ "$(od -An -tx1 -j 1016 -N 4 "$STALE_OUTPUT" | tr -d '[:space:]')" = 1f2003d5 ] || {
+[ "$(od -An -tx1 -j 1032 -N 4 "$STALE_OUTPUT" | tr -d '[:space:]')" = 1f2003d5 ] || {
     echo 'FAIL: stale legacy record blocked the animation site' >&2
     exit 1
 }
@@ -311,14 +311,14 @@ cp "$STALE_STATE/dynamic-site-entry" "$TMPDIR_TEST/dynamic-site-entry.bak" 2>/de
 dd if=/dev/zero of="$STALE_SOURCE" bs=1 count=0 seek="$SITES_SIZE" >/dev/null 2>&1
 write_bytes "$STALE_SOURCE" 1000 '\0327\0016\0105\0370\0010\0001\0100\0371\0351\0315\0215\0122'
 write_bytes "$STALE_SOURCE" 1012 '\0021\0042\0063\0224'
-write_bytes "$STALE_SOURCE" 1016 '\0006\0360\0014\0224'
+write_bytes "$STALE_SOURCE" 1032 '\045\0135\015\0224'
 write_bytes "$STALE_SOURCE" 2000 '\0150\0042\0100\0371\0010\0321\0126\0371\0010\0211\0105\0071\0037\0005\0000\0161'
 write_bytes "$STALE_SOURCE" 2016 '\0101\0002\0000\0124'
 printf 'table\n' > "$STALE_STATE/contract"
 printf 'c3b8273f211536783ba48229e4ea70314b0c979e3774ea3a2f5fc80b3836e2a9\n' > "$STALE_STATE/contract-source"
 STALE_TABLE_OUTPUT="$TMPDIR_TEST/stale-table.bin"
 sh "$HELPER" test-patch "$MODEL" "$POLICY" "$STALE_SOURCE" "$STALE_TABLE_OUTPUT"
-[ "$(od -An -tx1 -j 1016 -N 4 "$STALE_TABLE_OUTPUT" | tr -d '[:space:]')" = 1f2003d5 ] || {
+[ "$(od -An -tx1 -j 1032 -N 4 "$STALE_TABLE_OUTPUT" | tr -d '[:space:]')" = 1f2003d5 ] || {
     echo 'FAIL: stale table record blocked the animation site' >&2
     exit 1
 }

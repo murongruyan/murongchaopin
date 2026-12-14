@@ -1,6 +1,26 @@
 # 更新日志
 
+## v2.9.52
+
+1. **修复 ColorOS 17.0.2.300 OTA 后刷新率切换时 DPI 乱闪、165→120 异常停在非目标档、165→155/144 一直闪。**
+   - 根因：新 `SurfaceFlinger` 的构建哈希变化只是表象；真正让启动阶段补丁失效的是 **KernelSU 以 BusyBox ash 运行开机脚本时，PATH 中的 BusyBox `grep` 不支持 `-a -b -o`**。动态指令定位器把完整 hex 文件交给它搜索时只返回用法错误，`anchor_char` 为空，最终错误落回旧的 152 字节契约并报 `rejected:source_contract_12`。
+   - 修复：`stream_matches()` 显式调用 `/system/bin/grep`（toybox）；动态定位改为签名优先，先找动画投票写入（首条 BL 为 strlen，其后 0x14 字节为 `std::string::insert`，同时接受原厂 BL 和已打补丁的 NOP），再在新旧版本都存在的 AP-scale 候选中按原始/已修补分支和 8–64 指令跳距唯一匹配 `updateBestFrameRate`，不再让构建哈希缓存决定能否适配新 OTA。
+   - 真机：重启后 `state=active:boot_verified`，`/system/bin/surfaceflinger` 的 bind mount 生效；120/144/155/165 高频采样全程 1440×3136、group=0，未再出现 1080 组、420 DPI 或 103Hz。165→120 按 165→155→144→120 回退，165→155、165→144 均正确落档。
+2. **修复新 OTA 选择 DTBO 后超频消失，以及默认整组 8 档导致无法开机。**
+   - 根因：新 DTBO 的 `oplus,project-id = <0x60c8 0x6030>;` 是多 cell 列表；`process_dts` 只读第一格 0x60c8，与 `ro.boot.prjname=0x6030` 比较后跳过全部 4 份 DTS，结果只写回没有超频 timing 的镜像。
+   - 修复：新增多 cell 匹配，逐个解析 `oplus,project-id`；不相关 ID 列表仍拒绝，未知机型仍拒绝。
+   - 真机：安装日志出现 `Verified Project ID matches: 0x60c8`，生成并枚举 155/165 等扩展档位。又实测默认 8 档（加 175/180）在 17.0.2.300 会卡 fastboot；恢复原厂并改为分批验证：仅165、155+165、123+150+155+160+165、再含170 均可正常启动。默认清单因此收敛为 **123/150/155/160/165/170** 六档，175/180 不再默认注入。
+3. **修复卸载模块后停在启动界面、必须按电源键+音量上键才能继续进系统。**
+   - 根因：`uninstall.sh` 在卸载清理阶段执行 `Volume_key_monitoring`，其中 `getevent -qlc 1` 无真正超时；卸载已由模块管理器/WebUI 确认后，这层交互会永久等待按键。
+   - 修复：移除卸载脚本中的音量键确认与 `getevent` 等待，直接执行原厂恢复并清理；卸载恢复契约与 shell 语法回归通过。
+4. **其余显示后端/路径真机验证：**
+   - **DRM-KO**：在 HMBIRD-only 原厂 timing 配套 DTBO 上设置 `dts_backend=drm` 重启；`ko_abi_guard` 对 6.12.69 新内核报告 `CRC_CONTRACT_DRIFT patched=6` 并生成适配副本，`rmx5200_drm_modes` 成功加载（`applied=Y`、`cache_applied=Y`、`failure_code=0`），dmesg 显示 8→10 个 WQHD 模式，开机与切换 165Hz 正常。
+   - **WebUI 自定义超频**：从原厂 DTBO 经 `init_workspace → auto_process → add_rate(170Hz) → pack_only → merge_avb → flash_final` 完整执行，`custom_refresh_rates.txt=170`、DTS 四份目标面板均新增170节点、三阶段 RC=0，重启后可启动并加载20个模式；随后 `remove_rate` 成功从四份 DTS 移除该节点并清空自定义清单。
+   - **付费守护进程**：Premium 源码重新用 NDK 静态编译，产物 SHA256 与仓库现有 `work/regression-release-rate-daemon` 完全一致；在真机 `--version` 输出 `rate_daemon 2.9.51`；Premium `check_rate_daemon_transaction.sh` 全部通过。付费组件与授权载荷不随免费包分发，相关验证见独立的 Premium 发布说明。
+5. **回归：** 更新 RMX5200 档位清单、ADFR mapping 数量、cell-index、DTS timing 顺序及设备识别测试（含多 cell `oplus,project-id` 正反向用例与旧缓存在新 `SurfaceFlinger` 上失效的动态重定位用例）。
+
 ## v2.9.51
+
 
 1. **修复部分设备在 KernelSU / SukiSU 中安装模块失败**。
    - 用户日志显示 OnePlus Ace 6（PLQ110）已完成原厂 DTBO 校验、备份和解包，却在修改 DTS 时被误报为

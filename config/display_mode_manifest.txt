@@ -4,8 +4,12 @@
 manifest_version=1
 rmx5200_width=1440
 rmx5200_height=3136
-rmx5200_dtbo_rates=123,150,155,160,165,170,175,180
-rmx5200_drm_rates=123,150,155,160,165,170,175,180
+# RMX5200 ColorOS 17.0.2.300: 4 stock + 6 extensions = 10 QHD timings.
+# Adding 175/180 makes 12 and the firmware no longer boots (observed:
+# fastboot).  Keep the tested six-rate ladder; 175 had visual artifacts and
+# 180 was unusable even before that boot failure.
+rmx5200_dtbo_rates=123,150,155,160,165,170
+rmx5200_drm_rates=123,150,155,160,165,170
 rmx5200_hmbird_dtbo=1
 # HMBIRD is persistent DTBO-only. The retired live-OF sidecar path is
 # intentionally disabled because it can block boot before vendor init.

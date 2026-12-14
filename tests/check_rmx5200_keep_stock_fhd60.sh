@@ -50,7 +50,7 @@ done
 
 timing_order=$(grep '^[[:space:]]*timing@.*{' "$OUTPUT" | \
     sed -n 's/^[[:space:]]*\(timing@[^[:space:]]*\).*/\1/p' | tr '\n' ',')
-[ "$timing_order" = 'timing@wqhd_sdc_60,timing@wqhd_sdc_90,timing@wqhd_sdc_120,timing@wqhd_sdc_144,timing@wqhd_sdc_123,timing@wqhd_sdc_150,timing@wqhd_sdc_155,timing@wqhd_sdc_160,timing@wqhd_sdc_165,timing@wqhd_sdc_170,timing@wqhd_sdc_175,timing@wqhd_sdc_180,timing@wqhd_sdc_187,timing@fhd_sdc_60,' ] || {
+[ "$timing_order" = 'timing@wqhd_sdc_60,timing@wqhd_sdc_90,timing@wqhd_sdc_120,timing@wqhd_sdc_144,timing@wqhd_sdc_123,timing@wqhd_sdc_150,timing@wqhd_sdc_155,timing@wqhd_sdc_160,timing@wqhd_sdc_165,timing@wqhd_sdc_170,timing@wqhd_sdc_187,timing@fhd_sdc_60,' ] || {
     echo "FAIL: FHD60-retention experiment produced an invalid order: $timing_order" >&2
     exit 1
 }
@@ -58,7 +58,7 @@ timing_order=$(grep '^[[:space:]]*timing@.*{' "$OUTPUT" | \
 cell_indexes=$(grep 'cell-index' "$OUTPUT" | \
     sed -n 's/.*<0x\([0-9a-fA-F][0-9a-fA-F]*\)>.*/\1/p' | \
     tr 'A-F\n' 'a-f,' | sed 's/,$//')
-[ "$cell_indexes" = '0,1,2,3,4,5,6,7,8,9,a,b,c,d' ] || {
+[ "$cell_indexes" = '0,1,2,3,4,5,6,7,8,9,a,b' ] || {
     echo "FAIL: FHD60-retention cell-index values are invalid: $cell_indexes" >&2
     exit 1
 }

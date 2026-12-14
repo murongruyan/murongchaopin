@@ -16,41 +16,16 @@ ui_print() {
   sleep 0.07
 }
 
-# 音量键检测（与安装脚本保持一致）
-Volume_key_monitoring() {
-  local choose
-  timeout=100
-  while [ $timeout -gt 0 ]; do
-    choose=$(getevent -qlc 1 | awk -F' ' '/KEY_VOLUME(UP|DOWN)/ {print $3; exit}')
-    case "$choose" in
-      KEY_VOLUMEUP) echo 0; return 0 ;;
-      KEY_VOLUMEDOWN) echo 1; return 0 ;;
-    esac
-    timeout=$((timeout - 1))
-    sleep 0.1
-  done
-  echo 1
-}
-
-# 卸载确认
+# Uninstall is already an explicit action in the module manager/WebUI.
+# Never wait for a volume key here: KernelSU can execute this script during
+# boot/shutdown cleanup, where waiting for an input event blocks forever and leaves the
+# phone on the boot screen until the user presses keys.  Do the restore
+# directly instead.
 ui_print "=============================="
 ui_print "  真我GT8 Pro DTBO 超频模块卸载  "
 ui_print "=============================="
 ui_print ""
-ui_print "警告: 此操作将恢复原始 DTBO 分区"
-ui_print "      这可能会取消您的超频设置"
-ui_print ""
-ui_print "- 按 音量+ 确认卸载并恢复原版"
-ui_print "- 按 音量- 取消卸载（保持修改）"
-
-choose_key=$(Volume_key_monitoring)
-
-if [ "$choose_key" = "1" ]; then
-  ui_print "用户取消卸载"
-  ui_print "模块修改将保持生效"
-  exit 0
-fi
-
+ui_print "卸载将恢复原始 DTBO 分区并撤销显示改动"
 ui_print "开始卸载..."
 
 restore_runtime_state() {
